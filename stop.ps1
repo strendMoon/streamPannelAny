@@ -1,8 +1,11 @@
-# =============================================================================
+﻿# =============================================================================
 # StreamPanel — остановка всех сервисов (Windows / PowerShell).
 # Запуск: двойной клик по stop.bat (или .\stop.ps1).
 # =============================================================================
 $ErrorActionPreference = "SilentlyContinue"
+try { chcp 65001 > $null } catch { }
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Info($m) { Write-Host "[stream-panel] $m" -ForegroundColor Green }
 

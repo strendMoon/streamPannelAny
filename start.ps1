@@ -1,4 +1,4 @@
-# =============================================================================
+﻿# =============================================================================
 # StreamPanel — запуск всех сервисов одним действием (Windows / PowerShell).
 #
 # Что делает скрипт:
@@ -15,6 +15,9 @@
 # Требования: Windows 10/11, PowerShell 5+.
 # =============================================================================
 $ErrorActionPreference = "Stop"
+try { chcp 65001 > $null } catch { }
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
