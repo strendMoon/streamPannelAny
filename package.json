@@ -1,0 +1,14 @@
+{
+  "name": "stream-panel",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.12.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter ./services/* --filter ./frontend dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "prisma:generate": "pnpm --filter @stream-panel/api-gateway prisma:generate",
+    "prisma:migrate": "pnpm --filter @stream-panel/api-gateway prisma:migrate",
+    "prisma:deploy": "pnpm --filter @stream-panel/api-gateway prisma:deploy"
+  }
+}

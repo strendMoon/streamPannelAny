@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Светлая тема (по умолчанию в CSS-переменных, но класс .dark переключает) */
+:root {
+  --color-base: 247 247 248;
+  --color-surface: 255 255 255;
+  --color-panel: 239 239 241;
+  --color-border: 222 222 227;
+  --color-text-primary: 14 14 16;
+  --color-text-secondary: 83 83 95;
+  --color-accent: 119 44 232;
+  --color-accent-hover: 95 33 184;
+}
+
+.dark {
+  --color-base: 14 14 16;
+  --color-surface: 24 24 27;
+  --color-panel: 31 31 35;
+  --color-border: 47 47 53;
+  --color-text-primary: 239 239 241;
+  --color-text-secondary: 173 173 184;
+  --color-accent: 145 70 255;
+  --color-accent-hover: 119 44 232;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-base text-text-primary antialiased;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-border;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@keyframes alert-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.alert-in {
+  animation: alert-in 0.3s ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Маркер изменения размера для react-grid-layout */
+.react-resizable-handle {
+  opacity: 0.4;
+}
+.react-grid-item.react-draggable-dragging {
+  opacity: 0.85;
+  z-index: 10;
+}

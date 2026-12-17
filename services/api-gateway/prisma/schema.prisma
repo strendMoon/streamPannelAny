@@ -1,0 +1,319 @@
+// =============================================================================
+// StreamPanel — Prisma schema (PostgreSQL 16, Prisma 5/6)
+// Все поля типа `Json` автоматически маппятся в PostgreSQL `JSONB`.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// Перечисления
+// =============================================================================
+
+enum Role {
+  USER
+  SUPERADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  BANNED
+}
+
+enum OAuthProvider {
+  VK_LIVE        @map("vk_live")
+  YOUTUBE        @map("youtube")
+  TWITCH         @map("twitch")
+  DONATIONALERTS @map("donationalerts")
+  KICK           @map("kick")
+}
+
+enum ConsentType {
+  PRIVACY_POLICY @map("privacy_policy")
+  COOKIES        @map("cookies")
+}
+
+// Значения в БД хранятся как "api-gateway" / "stream-worker"
+enum ServiceName {
+  API_GATEWAY   @map("api-gateway")
+  STREAM_WORKER @map("stream-worker")
+}
+
+enum LogLevel {
+  ERROR
+  WARN
+  FATAL
+}
+
+enum WidgetType {
+  CHAT
+  ALERTS
+  DONATION_GOAL
+  RECENT_FOLLOWERS
+  RECENT_SUBSCRIBERS
+  CUSTOM
+}
+
+// =============================================================================
+// Пользователи и аутентификация
+// =============================================================================
+
+model User {
+  id   String @id @default(cuid())
+  // Отображаемое имя в чатах/виджетах
+  nickname String
+  // Уникальный логин для входа (не email — для РФ-аудитории допустимо)
+  login        String @unique
+  passwordHash String // Argon2id
+
+  role   Role       @default(USER)
+  status UserStatus @default(ACTIVE)
+
+  // Бан: null = навсегда; иначе — до указанного момента
+  bannedUntil DateTime?
+  banReason   String?
+
+  forcePasswordChange Boolean @default(false)
+
+  // Публичный токен для браузерного источника OBS.
+  // Генерируется на сервере: crypto.randomBytes(32).toString("base64url").
+  // Позволяет ротацию (сброс) без смены пароля. HMAC-подпись — см. lib/tokens.
+  obsWidgetToken String @unique
+
+  // «Мастерская»: раскладка модулей дашборда (x, y, w, h, visible)
+  layoutConfig Json @default("{}")
+
+  // Настройки внешнего вида виджетов (напр. DonationAlerts: видимость полей,
+  // цвета, размер шрифта, ширина/высота) — ключи по типу виджета.
+  widgetSettings Json @default("{}")
+
+  // «Прямая трансляция»: настройки локального рестрима (ключи потока платформ
+  // хранятся в зашифрованном виде), порт/параметры.
+  liveSettings Json @default("{}")
+
+  // Юридическая фиксация согласий (152-ФЗ)
+  privacyAcceptedAt    DateTime?
+  privacyPolicyVersion String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  oauthAccounts  OAuthAccount[]
+  consentLogs    UserConsentLog[]
+  chatSettings   ChatSettings?
+  widgets        Widget[]
+  overlayWindows OverlayWindow[]
+  refreshTokens  RefreshToken[]
+  auditLogs      AuditLog[]
+  notifications  Notification[]
+
+  @@index([status])
+  @@map("users")
+}
+
+// Хэшированный refresh-токен (JWT refresh или opaque-токен).
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique // храним только SHA-256 от токена
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// =============================================================================
+// 152-ФЗ: журнал согласий на обработку персональных данных
+// =============================================================================
+
+model UserConsentLog {
+  id     String  @id @default(cuid())
+  userId String? // null — анонимное согласие (cookies, без аккаунта)
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  consentType     ConsentType
+  documentVersion String // версия политики/документа, с которой согласились
+  ipAddress       String // ПДн — хранится в обезличенном/хэшированном виде (см. README)
+  userAgent       String
+  acceptedAt      DateTime @default(now())
+
+  @@index([userId])
+  @@index([userId, consentType])
+  @@map("user_consent_logs")
+}
+
+// =============================================================================
+// OAuth-аккаунты внешних провайдеров
+// Токены шифруются AES-256-GCM, в БД только ciphertext.
+// =============================================================================
+
+model OAuthAccount {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  provider       OAuthProvider
+  providerUserId String // внешний ID пользователя у провайдера
+
+  // Формат: base64url( iv[12] | authTag[16] | ciphertext )
+  encryptedAccessToken  String
+  encryptedRefreshToken String? // у части провайдеров refresh-токена нет
+  expiresAt             DateTime?
+  scope                 String?
+
+  // JSONB: отображаемые данные аккаунта у провайдера (ник, аватар, ссылка на
+  // канал, статистика канала и т.п.) — показываются в профиле пользователя.
+  metadata Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, providerUserId])
+  @@unique([userId, provider])
+  @@index([userId])
+  @@map("oauth_accounts")
+}
+
+// =============================================================================
+// Настройки чата, виджетов и окон (все поля — JSONB)
+// =============================================================================
+
+model ChatSettings {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // JSONB: включённые источники чата и их параметры
+  providers Json @default("{}")
+  // JSONB: модерация — бан-ворды, блокировка ссылок, муты, минимальная длина и т.д.
+  moderation Json @default("{}")
+  // JSONB: внешний вид — шрифт, цвета, размер, прозрачность, тема
+  appearance Json @default("{}")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("chat_settings")
+}
+
+model Widget {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type WidgetType
+  name String
+  // JSONB: специфичные настройки виджета (цель доната, пороги, тексты)
+  config Json @default("{}")
+  // JSONB: CSS-переменные/стили для браузерного источника OBS
+  style Json @default("{}")
+
+  enabled  Boolean @default(true)
+  position Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("widgets")
+}
+
+model OverlayWindow {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name String
+  // JSONB: компоновка виджетов внутри окна (layout, позиции, z-index)
+  layout Json @default("{}")
+
+  enabled Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("overlay_windows")
+}
+
+// =============================================================================
+// Аудит и системные ошибки
+// =============================================================================
+
+// Журнал действий суперпользователя (неизменяемый, только append).
+model AuditLog {
+  id      String  @id @default(cuid())
+  adminId String? // null — администратор удалён (запись сохраняется для аудита)
+  admin   User?   @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  action     String // e.g. "user.ban", "user.unban", "widget.update"
+  targetType String? // e.g. "user", "widget", "settings"
+  targetId   String?
+  details    Json    @default("{}") // JSONB: снимок изменения (до/после, diff)
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([adminId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// Журнал системных ошибок и 500-к (для быстрого разбора инцидентов).
+model SystemErrorLog {
+  id      String @id @default(cuid())
+  service ServiceName
+  level   LogLevel
+
+  requestId String? // x-request-id для сквозной трассировки запроса
+  // Хранится как plain String (без FK): лог сохраняется даже после удаления пользователя.
+  userId String?
+
+  routeOrSource String // маршрут api-gateway либо имя модуля/провайдера stream-worker
+  message       String
+  stackTrace    String?
+  context       Json?
+
+  isResolved Boolean @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([service, level])
+  @@index([isResolved])
+  @@index([createdAt])
+  @@map("system_error_logs")
+}
+
+// Уведомления пользователей (авторизация, ошибки, broadcast из админки).
+// Офлайн-пользователь получает накопленные непрочитанные уведомления при входе.
+model Notification {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Тип: auth / error / broadcast / info
+  type String @default("info")
+  // Уровень важности для тоста: info | success | warning | error
+  level   String  @default("info")
+  title   String
+  message String?
+
+  read Boolean @default(false)
+  // Показан ли тост (доставлен). Позволяет не дублировать тост при перезагрузке.
+  delivered Boolean     @default(false)
+  createdAt DateTime    @default(now())
+
+  @@index([userId, read])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}

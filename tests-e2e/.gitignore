@@ -1,0 +1,7 @@
+# Локальные артефакты тестов
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+reports/
+.env.test

@@ -1,0 +1,117 @@
+# =============================================================================
+# ВАРИАНТ А (приоритетный) — локальный запуск для тестирования с друзьями.
+# Одна команда:
+#   docker compose -f docker-compose.local.yml up -d --build
+# Весь проект на http://localhost:8080 (без SSL). Swagger: /api/docs
+# =============================================================================
+
+name: stream-panel-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-streamer}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:streamer}
+      POSTGRES_DB: ${POSTGRES_DB:-stream_panel}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-streamer}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /app/logs
+      DATABASE_URL: postgresql://${POSTGRES_USER:-streamer}:${POSTGRES_PASSWORD:streamer}@postgres:5432/${POSTGRES_DB:-stream_panel}?schema=public
+      REDIS_URL: redis://redis:6379/0
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:change-me-access-secret}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:change-me-refresh-secret}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f}
+      OBS_TOKEN_SECRET: ${OBS_TOKEN_SECRET:change-me-obs-token-secret}
+      # Публичный URL — меняйте при туннеле
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      OAUTH_REDIRECT_BASE: ${OAUTH_REDIRECT_BASE:-}
+      ENABLE_SWAGGER: "true"
+      # OAuth-провайдеры (пусто — вход по логину/паролю всё равно работает)
+      VK_CLIENT_ID: ${VK_CLIENT_ID:-}
+      VK_CLIENT_SECRET: ${VK_CLIENT_SECRET:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
+      TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
+      DONATIONALERTS_CLIENT_ID: ${DONATIONALERTS_CLIENT_ID:-}
+      DONATIONALERTS_CLIENT_SECRET: ${DONATIONALERTS_CLIENT_SECRET:-}
+      # Тестовые пользователи
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin}
+      SEED_STREAMER_PASSWORD: ${SEED_STREAMER_PASSWORD:-Streamer}
+    volumes:
+      - ./logs:/app/logs
+
+  stream-worker:
+    build:
+      context: .
+      dockerfile: services/stream-worker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /app/logs
+      REDIS_URL: redis://redis:6379/0
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f}
+      VK_CLIENT_ID: ${VK_CLIENT_ID:-}
+      VK_CLIENT_SECRET: ${VK_CLIENT_SECRET:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
+      TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
+      DONATIONALERTS_CLIENT_ID: ${DONATIONALERTS_CLIENT_ID:-}
+      DONATIONALERTS_CLIENT_SECRET: ${DONATIONALERTS_CLIENT_SECRET:-}
+      IDLE_STOP_MS: ${IDLE_STOP_MS:-60000}
+      RECONNECT_BACKOFF_MS: ${RECONNECT_BACKOFF_MS:-2000,5000,15000,30000}
+    volumes:
+      - ./logs:/app/logs
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api-gateway
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
+  redisdata:

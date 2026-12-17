@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Environment (реальные секреты в репозиторий не попадают)
+.env
+.env.*
+!.env.example
+!.env.test.example
+
+# Prisma
+services/api-gateway/prisma/migrations/*/migration_lock.toml
+
+# Logs
+logs/
+*.log
+*.log.*
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Python / tests
+.venv/
+__pycache__/
+*.pyc
+tests-e2e/logs/
