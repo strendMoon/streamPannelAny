@@ -102,8 +102,13 @@ function Ensure-EnvSecret([string]$Key, [int]$Bytes) {
 
 function Test-DockerRunning {
     try {
-        & docker info *> $null
-        return ($LASTEXITCODE -eq 0)
+        $outFile = Join-Path $LogDir "docker-check.out"
+        $errFile = Join-Path $LogDir "docker-check.err"
+        $proc = Start-Process -FilePath "docker" -ArgumentList "info" -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        if ($proc.WaitForExit(6000)) { return ($proc.ExitCode -eq 0) }
+        try { $proc.Kill() } catch { }
+        return $false
     } catch {
         return $false
     }
@@ -120,10 +125,10 @@ function Stop-PortListener([int]$Port) {
 # =============================================================================
 # 1. Проверка / установка Node.js и Docker
 # =============================================================================
-Info "Проверка зависимостей..."
+Info "Проверка зависимостей (Node.js, npm, Docker)..."
 
 if (-not (Have "node")) {
-    Warn "Node.js не найден — устанавливаю Node.js LTS через winget (может занять 1-3 минуты)..."
+    Warn "Node.js не найден — устанавливаю Node.js LTS через winget (может занять 1-3 минуты, не закрывайте окно)..."
     if (-not (Have "winget")) {
         Fail "winget не найден. Установите Node.js вручную: https://nodejs.org (версия LTS 20+) и запустите start.bat снова."
         exit 1
@@ -135,6 +140,7 @@ if (-not (Have "node")) {
         exit 0
     }
 }
+try { Info "  Node.js: $(& node --version 2>$null)" } catch { }
 
 $nodeVer = "0.0.0"
 try { $nodeVer = (& node -p "process.versions.node" 2>$null).Trim() } catch { }
@@ -157,9 +163,11 @@ if (-not (Have "npm")) {
     Fail "npm не найден (переустановите Node.js LTS с https://nodejs.org)."
     exit 1
 }
+Info "  npm: OK"
 
+Info "  Проверяю Docker..."
 if (-not (Have "docker")) {
-    Warn "Docker Desktop не найден — устанавливаю через winget (может занять несколько минут)..."
+    Warn "Docker Desktop не найден — устанавливаю через winget (может занять несколько минут, не закрывайте окно)..."
     if (-not (Have "winget")) {
         Fail "winget не найден. Установите Docker Desktop вручную: https://www.docker.com/products/docker-desktop/ и запустите start.bat снова."
         exit 1
@@ -172,6 +180,7 @@ if (-not (Have "docker")) {
     }
 }
 
+Info "  Проверяю, запущен ли Docker..."
 if (-not (Test-DockerRunning)) {
     $dockerCandidates = @()
     if ($env:ProgramFiles) { $dockerCandidates += (Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe") }
@@ -187,9 +196,10 @@ if (-not (Test-DockerRunning)) {
     }
 
     $waited = 0
+    Write-Host -NoNewline "[stream-panel] Ожидаю Docker"
     while (-not (Test-DockerRunning) -and $waited -lt 180) {
-        Start-Sleep -Seconds 5
-        $waited += 5
+        Start-Sleep -Seconds 3
+        $waited += 3
         Write-Host -NoNewline "."
     }
     Write-Host ""
