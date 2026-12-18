@@ -1,0 +1,122 @@
+# =============================================================================
+# StreamPanel — GitLab CI: только проверки и автотесты (без деплоя).
+# Пайплайн запускается для Merge Request, основной ветки и тегов.
+# =============================================================================
+
+stages:
+  - test
+  - e2e
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+default:
+  interruptible: true
+  retry: 1
+
+variables:
+  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.npm-cache"
+
+# -----------------------------------------------------------------------------
+# 1. Быстрые проверки: TypeScript и сборка frontend
+# -----------------------------------------------------------------------------
+typecheck-and-build:
+  stage: test
+  image: node:20-bookworm-slim
+  cache:
+    key:
+      files:
+        - services/api-gateway/package-lock.json
+        - services/stream-worker/package-lock.json
+        - frontend/package-lock.json
+    paths:
+      - .npm-cache/
+  script:
+    - echo "Проверка TypeScript: api-gateway, stream-worker, frontend"
+    - cd services/api-gateway && npm ci --prefer-offline --no-audit --no-fund && npx tsc -p tsconfig.json --noEmit
+    - cd ../stream-worker && npm ci --prefer-offline --no-audit --no-fund && npx tsc -p tsconfig.json --noEmit
+    - cd ../../frontend && npm ci --prefer-offline --no-audit --no-fund && npx tsc --noEmit && npm run build
+  artifacts:
+    paths:
+      - frontend/dist/
+    expire_in: 1 hour
+
+# -----------------------------------------------------------------------------
+# 2. Интеграционные автотесты API (pytest + PostgreSQL + Redis)
+# -----------------------------------------------------------------------------
+e2e-api:
+  stage: e2e
+  image: node:20-bookworm-slim
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+    - name: redis:7-alpine
+      alias: redis
+  variables:
+    POSTGRES_DB: stream_panel
+    POSTGRES_USER: streamer
+    POSTGRES_PASSWORD: streamer
+    DATABASE_URL: postgresql://streamer:streamer@postgres:5432/stream_panel?schema=public
+    REDIS_URL: redis://redis:6379/0
+    # Тестовые секреты (не настоящие) — только для CI-окружения
+    JWT_ACCESS_SECRET: "ci-access-secret-for-tests-only-0123456789"
+    JWT_REFRESH_SECRET: "ci-refresh-secret-for-tests-only-9876543210"
+    ENCRYPTION_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+    OBS_TOKEN_SECRET: "ci-obs-token-secret-for-tests-only"
+    SEED_ADMIN_PASSWORD: "Admin"
+    SEED_STREAMER_PASSWORD: "Streamer"
+    API_HOST: "127.0.0.1"
+    API_PORT: "3000"
+    APP_URL: "http://localhost:5173"
+    CORS_ORIGIN: "http://localhost:5173"
+    OBS_WS_URL: ""
+    NODE_ENV: "test"
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-pip curl openssl
+    - cd services/api-gateway && npm ci --prefer-offline --no-audit --no-fund
+    - cd ../stream-worker && npm ci --prefer-offline --no-audit --no-fund && cd ../..
+    - |
+      for i in $(seq 1 30); do
+        if node -e "require('net').connect(5432,'postgres').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"; then
+          echo "PostgreSQL готов"; break
+        fi
+        sleep 2
+      done
+    - cd services/api-gateway
+    - npx prisma migrate deploy
+    - npx prisma db seed
+    - cd ../..
+    - python3 -m venv tests-e2e/.venv
+    - tests-e2e/.venv/bin/pip install --quiet -r tests-e2e/requirements.txt
+  script:
+    - mkdir -p ci-logs
+    - (cd services/api-gateway && npx tsx src/index.ts > ../../ci-logs/api-gateway.log 2>&1 &)
+    - (cd services/stream-worker && npx tsx src/index.ts > ../../ci-logs/stream-worker.log 2>&1 &)
+    - |
+      ready=0
+      for i in $(seq 1 40); do
+        if curl -sf http://127.0.0.1:3000/health >/dev/null; then ready=1; break; fi
+        sleep 2
+      done
+      if [ "$ready" != "1" ]; then
+        echo "api-gateway не поднялся"; cat ci-logs/api-gateway.log; exit 1
+      fi
+    - cd tests-e2e
+    - BASE_URL=http://127.0.0.1:3000 .venv/bin/pytest regress/ --ignore=regress/ui_e2e -q --junitxml=report.xml
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - ci-logs/
+      - tests-e2e/report.xml
+    reports:
+      junit: tests-e2e/report.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
